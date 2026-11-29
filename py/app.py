@@ -66,7 +66,7 @@ def _rebuild_my_pace_model(races: list[dict]) -> None:
     races_for_builder = []
     for r in races:
         course = parse_gpx((MY_RACES_DIR / f"{r['id']}.gpx").read_bytes())
-        races_for_builder.append({'name': r['name'], 'course': course, 'avg_temp_c': r['avg_temp_c'], 'avg_humidity_pct': r['avg_humidity_pct'], 'hourly_weather': r.get('hourly_weather')})
+        races_for_builder.append({'name': r['name'], 'course': course, 'avg_temp_c': r['avg_temp_c'], 'avg_humidity_pct': r['avg_humidity_pct'], 'hourly_weather': r.get('hourly_weather'), 'pack_kg': r.get('pack_kg'), 'exclude_stops': r.get('exclude_stops', False), 'practice': r.get('practice', False)})
     try:
         model_data = build_pace_model(races_for_builder)
     except PaceModelBuildError as e:
@@ -77,7 +77,7 @@ def _rebuild_my_pace_model(races: list[dict]) -> None:
 
 def _my_races_response() -> dict:
     races = _load_my_races()
-    listed = [{k: r[k] for k in ('id', 'name', 'distance_km', 'gain_m', 'start_time_utc', 'avg_temp_c')} for r in sorted(races, key=lambda r: r['start_time_utc'], reverse=True)]
+    listed = [{**{k: r[k] for k in ('id', 'name', 'distance_km', 'gain_m', 'start_time_utc', 'avg_temp_c')}, 'pack_kg': r.get('pack_kg'), 'exclude_stops': r.get('exclude_stops', False), 'practice': r.get('practice', False)} for r in sorted(races, key=lambda r: r['start_time_utc'], reverse=True)]
     legacy_races = []
     if not races and MY_PACE_MODEL_PATH.exists():
         try:
@@ -117,6 +117,27 @@ async def api_my_races_add(file: UploadFile=File(...)):
         except HTTPException:
             (MY_RACES_DIR / f'{race_id}.gpx').unlink(missing_ok=True)
             raise
+        _save_my_races(races)
+    return _my_races_response()
+
+class MyRaceSettings(BaseModel):
+    pack_kg: float | None = None
+    exclude_stops: bool = False
+    practice: bool = False
+
+@app.post('/api/my-races/{race_id}/settings')
+def api_my_races_settings(race_id: str, req: MyRaceSettings):
+    if req.pack_kg is not None and (not 0.0 <= req.pack_kg <= 30.0):
+        raise HTTPException(status_code=400, detail='荷物の重さは0〜30kgで入力してください')
+    with _LOCK:
+        races = _load_my_races()
+        race = next((r for r in races if r['id'] == race_id), None)
+        if race is None:
+            raise HTTPException(status_code=404, detail='レースが見つかりません')
+        race['pack_kg'] = req.pack_kg
+        race['exclude_stops'] = req.exclude_stops
+        race['practice'] = req.practice
+        _rebuild_my_pace_model(races)
         _save_my_races(races)
     return _my_races_response()
 
@@ -187,13 +208,14 @@ class PlanRequest(BaseModel):
     race_start_local: str
     cps: list[CpInput]
     ele_hysteresis_threshold_m: float = DEFAULT_ELE_HYSTERESIS_THRESHOLD_M
-    default_cp_dwell_min: float = DEFAULT_CP_DWELL_MIN
+    default_cp_dwell_min: float | None = DEFAULT_CP_DWELL_MIN
     cp_dwell_overrides_min: dict[str, float] = {}
     bodyweight_kg: float = DEFAULT_BODYWEIGHT_KG
     cp_aid_kcal: float = CP_AID_KCAL
     manual_avg_temp_c: float | None = None
     manual_avg_humidity_pct: float | None = None
     target_elapsed_s: float | None = None
+    pack_kg: float | None = None
 
 @app.post('/api/plan')
 def api_plan(req: PlanRequest):
@@ -228,13 +250,13 @@ def api_plan(req: PlanRequest):
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 def _plan_with_target(req, entry, cps, race_start_local, pace_model, active_pace_model_path, weather, diurnal_temp, diurnal_hum) -> dict:
-    result = simulate_race(course=entry['course'], cps=cps, race_start_local=race_start_local, pace_model=pace_model, diurnal_temp=diurnal_temp, diurnal_hum=diurnal_hum, ele_hysteresis_threshold_m=req.ele_hysteresis_threshold_m, default_cp_dwell_min=req.default_cp_dwell_min, cp_dwell_overrides_min=req.cp_dwell_overrides_min, bodyweight_kg=req.bodyweight_kg, kcal_per_kg_per_hr=DEFAULT_KCAL_PER_KG_PER_HR, gel_kcal=DEFAULT_GEL_KCAL, cp_aid_kcal=req.cp_aid_kcal)
+    result = simulate_race(course=entry['course'], cps=cps, race_start_local=race_start_local, pace_model=pace_model, diurnal_temp=diurnal_temp, diurnal_hum=diurnal_hum, ele_hysteresis_threshold_m=req.ele_hysteresis_threshold_m, default_cp_dwell_min=req.default_cp_dwell_min, cp_dwell_overrides_min=req.cp_dwell_overrides_min, bodyweight_kg=req.bodyweight_kg, kcal_per_kg_per_hr=DEFAULT_KCAL_PER_KG_PER_HR, gel_kcal=DEFAULT_GEL_KCAL, cp_aid_kcal=req.cp_aid_kcal, utc_offset_s=(weather or {}).get('utc_offset_seconds'), pack_kg=req.pack_kg)
     result['elevation_profile'] = entry['summary']['elevation_profile']
     result['filename'] = entry['filename']
     result['weather_source'] = weather['detail'] if weather else '手動入力'
     result['was_custom_pace_model'] = active_pace_model_path == MY_PACE_MODEL_PATH
     if req.target_elapsed_s is not None:
-        target_plan = compute_target_plan(course=entry['course'], cps=cps, race_start_local=race_start_local, pace_model=pace_model, diurnal_temp=diurnal_temp, diurnal_hum=diurnal_hum, baseline_result=result, target_elapsed_s=req.target_elapsed_s, ele_hysteresis_threshold_m=req.ele_hysteresis_threshold_m, default_cp_dwell_min=req.default_cp_dwell_min, cp_dwell_overrides_min=req.cp_dwell_overrides_min, bodyweight_kg=req.bodyweight_kg, kcal_per_kg_per_hr=DEFAULT_KCAL_PER_KG_PER_HR, gel_kcal=DEFAULT_GEL_KCAL, cp_aid_kcal=req.cp_aid_kcal)
+        target_plan = compute_target_plan(course=entry['course'], cps=cps, race_start_local=race_start_local, pace_model=pace_model, diurnal_temp=diurnal_temp, diurnal_hum=diurnal_hum, baseline_result=result, target_elapsed_s=req.target_elapsed_s, ele_hysteresis_threshold_m=req.ele_hysteresis_threshold_m, default_cp_dwell_min=req.default_cp_dwell_min, cp_dwell_overrides_min=req.cp_dwell_overrides_min, bodyweight_kg=req.bodyweight_kg, kcal_per_kg_per_hr=DEFAULT_KCAL_PER_KG_PER_HR, gel_kcal=DEFAULT_GEL_KCAL, cp_aid_kcal=req.cp_aid_kcal, utc_offset_s=(weather or {}).get('utc_offset_seconds'), pack_kg=req.pack_kg)
         if target_plan['adjustment_needed']:
             target_plan['plan']['elevation_profile'] = entry['summary']['elevation_profile']
             target_plan['plan']['filename'] = entry['filename']
@@ -244,13 +266,13 @@ def _plan_with_target(req, entry, cps, race_start_local, pace_model, active_pace
     return result
 
 @app.get('/api/plan/pdf')
-def api_plan_pdf(upload_id: str, race_start_local: str, cps: str=Query(..., description='JSON-encoded list of {name, dist_km}'), ele_hysteresis_threshold_m: float=DEFAULT_ELE_HYSTERESIS_THRESHOLD_M, default_cp_dwell_min: float=DEFAULT_CP_DWELL_MIN, cp_dwell_overrides_min: str='{}', bodyweight_kg: float=DEFAULT_BODYWEIGHT_KG, cp_aid_kcal: float=CP_AID_KCAL, manual_avg_temp_c: float | None=None, manual_avg_humidity_pct: float | None=None, target_elapsed_s: float | None=None, lang: str='ja'):
+def api_plan_pdf(upload_id: str, race_start_local: str, cps: str=Query(..., description='JSON-encoded list of {name, dist_km}'), ele_hysteresis_threshold_m: float=DEFAULT_ELE_HYSTERESIS_THRESHOLD_M, default_cp_dwell_min: float | None=None, cp_dwell_overrides_min: str='{}', bodyweight_kg: float=DEFAULT_BODYWEIGHT_KG, cp_aid_kcal: float=CP_AID_KCAL, manual_avg_temp_c: float | None=None, manual_avg_humidity_pct: float | None=None, target_elapsed_s: float | None=None, pack_kg: float | None=None, lang: str='ja'):
     try:
         cps_parsed = json.loads(cps)
         cp_dwell_overrides_parsed = json.loads(cp_dwell_overrides_min)
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=400, detail=f'cps/cp_dwell_overrides_min のJSONが不正です: {e}') from e
-    req = PlanRequest(upload_id=upload_id, race_start_local=race_start_local, cps=cps_parsed, ele_hysteresis_threshold_m=ele_hysteresis_threshold_m, default_cp_dwell_min=default_cp_dwell_min, cp_dwell_overrides_min=cp_dwell_overrides_parsed, bodyweight_kg=bodyweight_kg, cp_aid_kcal=cp_aid_kcal, manual_avg_temp_c=manual_avg_temp_c, manual_avg_humidity_pct=manual_avg_humidity_pct, target_elapsed_s=target_elapsed_s)
+    req = PlanRequest(upload_id=upload_id, race_start_local=race_start_local, cps=cps_parsed, ele_hysteresis_threshold_m=ele_hysteresis_threshold_m, default_cp_dwell_min=default_cp_dwell_min, cp_dwell_overrides_min=cp_dwell_overrides_parsed, bodyweight_kg=bodyweight_kg, cp_aid_kcal=cp_aid_kcal, manual_avg_temp_c=manual_avg_temp_c, manual_avg_humidity_pct=manual_avg_humidity_pct, target_elapsed_s=target_elapsed_s, pack_kg=pack_kg)
     result = api_plan(req)
     pdf_bytes = build_plan_pdf(result, lang=lang)
     race_name = (result.get('filename') or 'race').rsplit('.', 1)[0]

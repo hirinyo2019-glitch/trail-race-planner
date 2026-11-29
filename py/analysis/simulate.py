@@ -2,10 +2,12 @@ from __future__ import annotations
 import math
 from datetime import datetime, timedelta
 from analysis.cutoff import apply_cutoffs
+from analysis.daylight import is_night
 from analysis.gpx_utils import GpxCourse, bin_track, hysteresis_smooth, median_filter_smooth
-from analysis.heat_model import course_temp_c, feels_like_c, heat_penalty_factor
+from analysis.heat_model import cool_factor, course_temp_c, feels_like_c, heat_penalty_factor
 from analysis.pace_model import PaceModel
 TEMP_ADJ_FACTOR_CLAMP = (0.7, 1.5)
+DEFAULT_CP_DWELL_MIN = 5.0
 FATIGUE_FACTOR_CLAMP = (0.5, 2.5)
 GRADIENT_BANDS_FINE = [('steep_downhill', -999.0, -15.0), ('moderate_downhill', -15.0, -7.5), ('gentle_downhill', -7.5, -2.5), ('flat', -2.5, 2.5), ('gentle_uphill', 2.5, 7.5), ('moderate_uphill', 7.5, 12.5), ('steep_uphill', 12.5, 20.0), ('very_steep_uphill', 20.0, 999.0)]
 
@@ -36,7 +38,7 @@ def _water_ml_per_h(feels_like: float) -> float:
     frac = (feels_like - WATER_FEELS_LIKE_LO_C) / (WATER_FEELS_LIKE_HI_C - WATER_FEELS_LIKE_LO_C)
     return WATER_ML_PER_H_MIN + frac * (WATER_ML_PER_H_MAX - WATER_ML_PER_H_MIN)
 
-def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime, pace_model: PaceModel, diurnal_temp: dict, diurnal_hum: dict, ele_hysteresis_threshold_m: float=0.0, default_cp_dwell_min: float=5.0, cp_dwell_overrides_min: dict | None=None, bodyweight_kg: float=70.0, kcal_per_kg_per_hr: float=3.5, gel_kcal: float=100.0, cp_aid_kcal: float=CP_AID_KCAL, category_multipliers: dict[str, float] | None=None) -> dict:
+def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime, pace_model: PaceModel, diurnal_temp: dict, diurnal_hum: dict, ele_hysteresis_threshold_m: float=0.0, default_cp_dwell_min: float | None=5.0, cp_dwell_overrides_min: dict | None=None, bodyweight_kg: float=70.0, kcal_per_kg_per_hr: float=3.5, gel_kcal: float=100.0, cp_aid_kcal: float=CP_AID_KCAL, category_multipliers: dict[str, float] | None=None, utc_offset_s: float | None=None, pack_kg: float | None=None) -> dict:
     cp_dwell_overrides_min = cp_dwell_overrides_min or {}
     category_time_s: dict[str, float] = {name: 0.0 for name, _, _ in GRADIENT_BANDS_FINE}
     points = course.points
@@ -51,6 +53,22 @@ def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime
     highest_point = {'elevation_m': round(points[highest_idx].elevation), 'dist_km': round(cum_dist[highest_idx] / 1000.0, 1)}
     cp_targets_m = sorted(({'name': c['name'], 'dist_m': max(0.0, min(total_dist_m, c['dist_km'] * 1000.0)), 'cutoff': c.get('cutoff')} for c in cps), key=lambda c: c['dist_m'])
     bins = bin_track(course)
+    start_lat, start_lon = (points[0].latitude, points[0].longitude)
+    if utc_offset_s is None:
+        utc_offset_s = round(start_lon / 15.0) * 3600.0
+    race_start_utc = race_start_local - timedelta(seconds=utc_offset_s)
+    effort_km = total_dist_m / 1000.0 + hyst_gain_m / 100.0
+    length_factor = pace_model.race_length_factor(effort_km)
+    pack_factor = pace_model.pack_factor(pack_kg)
+    length_factor *= pack_factor
+
+    def _night_factor(elapsed_at_s: float) -> float:
+        if pace_model.night_factor == 1.0:
+            return 1.0
+        return pace_model.night_factor if is_night(race_start_utc + timedelta(seconds=elapsed_at_s), start_lat, start_lon) else 1.0
+    dwell_auto = default_cp_dwell_min is None and pace_model.stop_model is not None
+    short_stop_factor = pace_model.short_stop_factor() if dwell_auto else 1.0
+    night_moving_s = 0.0
     elapsed_s = 0.0
     cp_ptr = 0
     cp_results = []
@@ -66,7 +84,14 @@ def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime
         nonlocal gain_since_prev_cp, loss_since_prev_cp, prev_cp_dist_m
         arrival = race_start_local + timedelta(seconds=elapsed_s)
         is_start_finish = 'START' in cp['name'].upper() or 'FINISH' in cp['name'].upper() or 'GOAL' in cp['name'].upper()
-        dwell_min = 0.0 if is_start_finish else cp_dwell_overrides_min.get(cp['name'], default_cp_dwell_min)
+        if is_start_finish:
+            dwell_min = 0.0
+        elif cp['name'] in cp_dwell_overrides_min:
+            dwell_min = cp_dwell_overrides_min[cp['name']]
+        elif dwell_auto:
+            dwell_min = round(pace_model.cp_dwell_min(effort_km), 1)
+        else:
+            dwell_min = default_cp_dwell_min if default_cp_dwell_min is not None else DEFAULT_CP_DWELL_MIN
         departure_elapsed_s = elapsed_s + dwell_min * 60.0
         fl = feels_like_c(temp_here, hum_here) if temp_here is not None else None
         cp_results.append({'name': cp['name'], 'dist_km': round(cp['dist_m'] / 1000.0, 2), 'segment_km': round((cp['dist_m'] - prev_cp_dist_m) / 1000.0, 2), 'gain_m': round(gain_since_prev_cp), 'loss_m': round(loss_since_prev_cp), 'elevation_m': round(ele_here) if ele_here is not None else None, 'arrival_local': arrival.strftime('%Y-%m-%d %H:%M'), 'arrival_clock': arrival.strftime('%H:%M'), 'elapsed_s': round(elapsed_s, 1), 'elapsed_h': round(elapsed_s / 3600.0, 2), 'dwell_min': dwell_min, 'temp_c': round(temp_here, 1) if temp_here is not None else None, 'feels_like_c': round(fl, 1) if fl is not None else None, 'humidity_pct': round(hum_here) if hum_here is not None else None, 'fatigue_factor': round(fatigue_adj_factor, 3) if fatigue_adj_factor is not None else None, 'extrapolated': extrapolated, 'cutoff': cp.get('cutoff') or None})
@@ -81,14 +106,17 @@ def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime
         temp_at_start_ele = diurnal_temp[hour]
         temp_here = course_temp_c(temp_at_start_ele, b['ele_avg'], start_ele)
         hum_here = diurnal_hum.get(hour)
-        temp_adj_factor = heat_penalty_factor(temp_here, hum_here) / pace_model.reference_heat_factor
+        temp_adj_factor = heat_penalty_factor(temp_here, hum_here) * cool_factor(temp_here, hum_here, pace_model.cool_pct_per_c) / pace_model.reference_heat_factor
         temp_adj_factor = max(TEMP_ADJ_FACTOR_CLAMP[0], min(TEMP_ADJ_FACTOR_CLAMP[1], temp_adj_factor))
         cum_km_start = b['cum_dist_start_m'] / 1000.0
         fatigue_adj_factor = pace_model.fatigue_factor(cum_km_start, FATIGUE_FACTOR_CLAMP)
         category = gradient_category_fine(b['slope_pct'])
         category_adj_factor = category_multipliers.get(category, 1.0) if category_multipliers else 1.0
-        pace_min_km = base_pace_min_km * temp_adj_factor * fatigue_adj_factor * category_adj_factor
+        night_adj_factor = _night_factor(elapsed_s)
+        pace_min_km = base_pace_min_km * temp_adj_factor * fatigue_adj_factor * category_adj_factor * night_adj_factor * length_factor * short_stop_factor
         seg_time_s = pace_min_km * 60.0 * (b['dist_m'] / 1000.0)
+        if night_adj_factor != 1.0:
+            night_moving_s += seg_time_s
         elapsed_s += seg_time_s
         category_time_s[category] += seg_time_s
         if b['slope_pct'] > 0:
@@ -167,7 +195,7 @@ def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime
     for b in bins:
         base_pace_min_km = pace_model.lookup_pace(b['slope_pct'])
         fatigue_adj_factor = pace_model.fatigue_factor(b['cum_dist_start_m'] / 1000.0, FATIGUE_FACTOR_CLAMP)
-        baseline_elapsed_s += base_pace_min_km * fatigue_adj_factor * 60.0 * (b['dist_m'] / 1000.0)
+        baseline_elapsed_s += base_pace_min_km * fatigue_adj_factor * _night_factor(baseline_elapsed_s) * length_factor * short_stop_factor * 60.0 * (b['dist_m'] / 1000.0)
     baseline_elapsed_s += total_dwell_min * 60.0
     temp_correction_pct = (elapsed_s - baseline_elapsed_s) / baseline_elapsed_s * 100.0 if baseline_elapsed_s else 0.0
     real_cps = [r for r in cp_results if r['dist_km'] not in (0.0,) and r['name'].upper() not in ('START',)]
@@ -180,7 +208,7 @@ def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime
     hottest_seg = max(segments, key=lambda s: s['feels_like_c'] if s['feels_like_c'] is not None else -999) if segments else None
     steepest_seg = max(segments, key=lambda s: s['gain_m'] / s['km'] if s['km'] > 0 else 0) if segments else None
     cp1 = cp_results[1] if len(cp_results) > 1 else None
-    return {'race_start_local': race_start_local.isoformat(), 'reference_temp_c': round(pace_model.reference_temp_c, 2), 'heat_normalized': pace_model.heat_normalized, 'total_distance_km': round(total_distance_km, 2), 'total_gain_m': round(hyst_gain_m), 'total_loss_m': round(hyst_loss_m), 'total_gain_raw_m': round(total_gain_m), 'total_loss_raw_m': round(total_loss_m), 'highest_point': highest_point, 'predicted_finish_local': finish_time.strftime('%Y-%m-%d %H:%M'), 'predicted_finish_clock': finish_time.strftime('%H:%M'), 'predicted_elapsed_hours': round(elapsed_s / 3600.0, 2), 'predicted_elapsed_s': round(elapsed_s, 1), 'baseline_elapsed_s': round(baseline_elapsed_s, 1), 'category_time_s': {k: round(v, 1) for k, v in category_time_s.items()}, 'temp_correction_pct': round(temp_correction_pct, 1), 'total_dwell_min': round(total_dwell_min), 'fatigue_max_observed_km': pace_model.fatigue_max_observed_km, 'cp_schedule': cp_results, 'cutoff_summary': cutoff_summary, 'nutrition_plan': nutrition, 'nutrition_summary': nutrition_summary, 'predicted_curve': curve, 'elevation_profile_timed': profile_with_time, 'bodyweight_kg': bodyweight_kg, 'mindset': {'longest_segment': longest_seg, 'hottest_segment': hottest_seg, 'steepest_segment': steepest_seg, 'cp1': cp1, 'max_feels_like_c': max((c['feels_like_c'] for c in cp_results if c['feels_like_c'] is not None), default=None)}}
+    return {'race_start_local': race_start_local.isoformat(), 'reference_temp_c': round(pace_model.reference_temp_c, 2), 'heat_normalized': pace_model.heat_normalized, 'total_distance_km': round(total_distance_km, 2), 'total_gain_m': round(hyst_gain_m), 'total_loss_m': round(hyst_loss_m), 'total_gain_raw_m': round(total_gain_m), 'total_loss_raw_m': round(total_loss_m), 'highest_point': highest_point, 'predicted_finish_local': finish_time.strftime('%Y-%m-%d %H:%M'), 'predicted_finish_clock': finish_time.strftime('%H:%M'), 'predicted_elapsed_hours': round(elapsed_s / 3600.0, 2), 'predicted_elapsed_s': round(elapsed_s, 1), 'baseline_elapsed_s': round(baseline_elapsed_s, 1), 'category_time_s': {k: round(v, 1) for k, v in category_time_s.items()}, 'temp_correction_pct': round(temp_correction_pct, 1), 'night_factor': round(pace_model.night_factor, 3), 'night_moving_h': round(night_moving_s / 3600.0, 2), 'effort_km': round(effort_km, 1), 'race_length_factor': round(length_factor / pack_factor, 3), 'pack_kg': pack_kg, 'pack_factor': round(pack_factor, 3), 'dwell_auto': dwell_auto, 'short_stop_min_per_h': round((short_stop_factor - 1.0) * 60.0, 2), 'total_dwell_min': round(total_dwell_min), 'fatigue_max_observed_km': pace_model.fatigue_max_observed_km, 'cp_schedule': cp_results, 'cutoff_summary': cutoff_summary, 'nutrition_plan': nutrition, 'nutrition_summary': nutrition_summary, 'predicted_curve': curve, 'elevation_profile_timed': profile_with_time, 'bodyweight_kg': bodyweight_kg, 'mindset': {'longest_segment': longest_seg, 'hottest_segment': hottest_seg, 'steepest_segment': steepest_seg, 'cp1': cp1, 'max_feels_like_c': max((c['feels_like_c'] for c in cp_results if c['feels_like_c'] is not None), default=None)}}
 
 def _distribute_target_reduction(category_time_s: dict[str, float], delta_t_s: float) -> dict[str, float]:
     r = {cat: 0.0 for cat in TARGET_CATEGORY_ELASTICITY}
@@ -213,6 +241,8 @@ def _distribute_target_reduction(category_time_s: dict[str, float], delta_t_s: f
 def compute_target_plan(course: GpxCourse, cps: list[dict], race_start_local: datetime, pace_model: PaceModel, diurnal_temp: dict, diurnal_hum: dict, baseline_result: dict, target_elapsed_s: float, **simulate_kwargs) -> dict:
     baseline_elapsed_s = baseline_result['predicted_elapsed_s']
     delta_t = baseline_elapsed_s - target_elapsed_s
+    if delta_t < -1.0:
+        return _compute_slower_plan(course, cps, race_start_local, pace_model, diurnal_temp, diurnal_hum, baseline_result, target_elapsed_s, **simulate_kwargs)
     if delta_t <= 0:
         return {'adjustment_needed': False, 'feasible': True, 'target_elapsed_s': target_elapsed_s, 'achieved_elapsed_s': baseline_elapsed_s, 'category_breakdown': [], 'plan': None}
     category_time_s = baseline_result['category_time_s']
@@ -223,4 +253,21 @@ def compute_target_plan(course: GpxCourse, cps: list[dict], race_start_local: da
     category_multipliers = {c: 1.0 - r[c] for c in TARGET_CATEGORY_ELASTICITY}
     adjusted = simulate_race(course=course, cps=cps, race_start_local=race_start_local, pace_model=pace_model, diurnal_temp=diurnal_temp, diurnal_hum=diurnal_hum, category_multipliers=category_multipliers, **simulate_kwargs)
     category_breakdown = [{'category': name, 'time_s': round(category_time_s.get(name, 0.0), 1), 'reduction_pct': round(r[name] * 100.0, 1), 'capped': r[name] * 100.0 >= TARGET_CATEGORY_ELASTICITY[name]['max_reduction_pct'] - 1e-06} for name, _, _ in GRADIENT_BANDS_FINE if category_time_s.get(name, 0.0) > 0]
-    return {'adjustment_needed': True, 'feasible': feasible, 'target_elapsed_s': target_elapsed_s, 'achieved_elapsed_s': round(achieved_elapsed_s, 1), 'category_breakdown': category_breakdown, 'plan': adjusted}
+    return {'adjustment_needed': True, 'direction': 'faster', 'feasible': feasible, 'target_elapsed_s': target_elapsed_s, 'achieved_elapsed_s': round(achieved_elapsed_s, 1), 'category_breakdown': category_breakdown, 'plan': adjusted}
+
+def _compute_slower_plan(course, cps, race_start_local, pace_model, diurnal_temp, diurnal_hum, baseline_result, target_elapsed_s, **simulate_kwargs) -> dict:
+    baseline_elapsed_s = baseline_result['predicted_elapsed_s']
+    dwell_s = baseline_elapsed_s - sum(baseline_result['category_time_s'].values())
+    factor = 1.0
+    achieved_elapsed_s = baseline_elapsed_s
+    adjusted = None
+    for _ in range(6):
+        moving_now = achieved_elapsed_s - dwell_s
+        if moving_now <= 0:
+            break
+        factor *= max(target_elapsed_s - dwell_s, 1.0) / moving_now
+        adjusted = simulate_race(course=course, cps=cps, race_start_local=race_start_local, pace_model=pace_model, diurnal_temp=diurnal_temp, diurnal_hum=diurnal_hum, category_multipliers={c: factor for c in TARGET_CATEGORY_ELASTICITY}, **simulate_kwargs)
+        achieved_elapsed_s = adjusted['predicted_elapsed_s']
+        if abs(achieved_elapsed_s - target_elapsed_s) <= 1.0:
+            break
+    return {'adjustment_needed': True, 'direction': 'slower', 'feasible': True, 'target_elapsed_s': target_elapsed_s, 'achieved_elapsed_s': round(achieved_elapsed_s, 1), 'slowdown_pct': round((factor - 1.0) * 100.0, 1), 'category_breakdown': [], 'plan': adjusted}

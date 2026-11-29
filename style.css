@@ -300,3 +300,8 @@ button.btn.block { width: 100%; padding: 13px 18px; font-size: 15px; }
 .diff-slow { color: var(--neg); }
 .diff-fast { color: var(--good); }
 tr.unmatched td { opacity: 0.55; }
+
+/* My Races: per-race pack weight + "don't learn stops" (2026-11-24) */
+.race-settings { white-space: nowrap; }
+.race-settings .pack-input { width: 4.5em; text-align: right; }
+.race-settings label { display: block; cursor: pointer; }

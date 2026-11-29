@@ -318,9 +318,12 @@ async function runPlan() {
     upload_id: state.uploadId,
     race_start_local: raceStart,
     cps: state.cps.map((c) => (c.cutoff ? { name: c.name, dist_km: c.dist_km, cutoff: c.cutoff } : { name: c.name, dist_km: c.dist_km })),
-    default_cp_dwell_min: parseFloat(document.getElementById('dwellMin').value) || 0,
+    // empty = learned from the runner's past races (null -> simulate_race auto mode)
+    default_cp_dwell_min: document.getElementById('dwellMin').value === '' ? null : (parseFloat(document.getElementById('dwellMin').value) || 0),
     bodyweight_kg: parseFloat(document.getElementById('bodyweight').value) || 70,
   };
+  const packKg = document.getElementById('packKg').value;
+  if (packKg !== '') payload.pack_kg = parseFloat(packKg);
   if (!state.weatherReady && manualTemp !== '') {
     payload.manual_avg_temp_c = parseFloat(manualTemp);
     payload.manual_avg_humidity_pct = manualHum !== '' ? parseFloat(manualHum) : 60;
@@ -362,12 +365,13 @@ function downloadPlanPdf() {
     upload_id: payload.upload_id,
     race_start_local: payload.race_start_local,
     cps: JSON.stringify(payload.cps),
-    default_cp_dwell_min: String(payload.default_cp_dwell_min),
     bodyweight_kg: String(payload.bodyweight_kg),
   });
+  if (payload.default_cp_dwell_min != null) params.set('default_cp_dwell_min', String(payload.default_cp_dwell_min));
   if (payload.manual_avg_temp_c != null) params.set('manual_avg_temp_c', String(payload.manual_avg_temp_c));
   if (payload.manual_avg_humidity_pct != null) params.set('manual_avg_humidity_pct', String(payload.manual_avg_humidity_pct));
   if (payload.target_elapsed_s != null) params.set('target_elapsed_s', String(payload.target_elapsed_s));
+  if (payload.pack_kg != null) params.set('pack_kg', String(payload.pack_kg));
   params.set('lang', LANG);
   pyDownload('/api/plan/pdf?' + params.toString());
 }
@@ -474,6 +478,15 @@ function buildTargetPlanCard(targetPlan) {
     card.innerHTML = `
       <h2 class="section-title">${t('target.title')}</h2>
       <p class="section-note">${t('target.notNeeded', { t: hmsShort(targetPlan.target_elapsed_s) })}</p>
+    `;
+    return card;
+  }
+  if (targetPlan.direction === 'slower') {
+    card.innerHTML = `
+      <h2 class="section-title">${t('target.title')}<span class="pro-badge">PRO</span></h2>
+      <p class="section-note">${t('target.slower', { t: hmsShort(targetPlan.target_elapsed_s), p: targetPlan.slowdown_pct })}</p>
+      <h3 class="subsection-title">${t('target.schedule')}</h3>
+      ${buildCpScheduleTableHtml(targetPlan.plan.cp_schedule)}
     `;
     return card;
   }
@@ -828,7 +841,7 @@ function renderMyRaces(data) {
     return;
   }
   const table = hel('table', { class: 'compact-table list-table' });
-  table.innerHTML = `<thead><tr><th>${t('my.race')}</th><th class="num">${t('my.distGain')}</th><th class="num">${t('my.temp')}</th><th></th></tr></thead>`;
+  table.innerHTML = `<thead><tr><th>${t('my.race')}</th><th class="num">${t('my.distGain')}</th><th class="num">${t('my.temp')}</th><th class="num">${t('my.pack')}</th><th></th></tr></thead>`;
   const tbody = document.createElement('tbody');
   data.races.forEach((r) => {
     const tr = document.createElement('tr');
@@ -836,8 +849,31 @@ function renderMyRaces(data) {
       <td><div class="cell-main">${esc(r.name)}</div><div class="cell-sub">${esc(r.start_time_utc.slice(0, 10))}</div></td>
       <td class="num"><div class="cell-main">${r.distance_km}km</div><div class="cell-sub">+${r.gain_m}m</div></td>
       <td class="num">${r.avg_temp_c != null ? r.avg_temp_c + '&deg;C' : '&mdash;'}</td>
+      <td class="num race-settings"></td>
       <td class="num"></td>
     `;
+    const packIn = hel('input', {
+      type: 'number', step: '0.5', min: '0', max: '30', class: 'pack-input',
+      value: r.pack_kg != null ? String(r.pack_kg) : '', 'aria-label': t('my.pack'),
+    });
+    const exLabel = hel('label', { class: 'cell-sub', title: t('my.excludeStopsTip') });
+    const exIn = hel('input', { type: 'checkbox' });
+    exIn.checked = !!r.exclude_stops;
+    exLabel.appendChild(exIn);
+    exLabel.appendChild(document.createTextNode(' ' + t('my.excludeStops')));
+    const prLabel = hel('label', { class: 'cell-sub', title: t('my.practiceTip') });
+    const prIn = hel('input', { type: 'checkbox' });
+    prIn.checked = !!r.practice;
+    prLabel.appendChild(prIn);
+    prLabel.appendChild(document.createTextNode(' ' + t('my.practice')));
+    const save = () => saveMyRaceSettings(r, packIn.value === '' ? null : parseFloat(packIn.value), exIn.checked, prIn.checked);
+    packIn.addEventListener('change', save);
+    exIn.addEventListener('change', save);
+    prIn.addEventListener('change', save);
+    const cell = tr.querySelector('.race-settings');
+    cell.appendChild(packIn);
+    cell.appendChild(exLabel);
+    cell.appendChild(prLabel);
     const delBtn = hel('button', { class: 'btn danger small', type: 'button' }, t('common.delete'));
     delBtn.addEventListener('click', () => deleteMyRace(r));
     tr.lastElementChild.appendChild(delBtn);
@@ -862,6 +898,19 @@ async function addMyRaces(files) {
     }
   }
   btn.disabled = false;
+}
+
+async function saveMyRaceSettings(race, packKg, excludeStops, practice) {
+  showMsg('myRacesMsg', t('my.saving', { name: esc(race.name) }), 'info');
+  try {
+    renderMyRaces(await api(`/api/my-races/${race.id}/settings`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pack_kg: packKg, exclude_stops: excludeStops, practice }),
+    }));
+    showMsg('myRacesMsg', t('my.saved', { name: esc(race.name) }), 'ok');
+  } catch (e) {
+    showMsg('myRacesMsg', t('common.error', { v: esc(e.message) }), 'error');
+  }
 }
 
 async function deleteMyRace(race) {

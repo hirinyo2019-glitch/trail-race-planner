@@ -87,11 +87,12 @@ def fetch_diurnal_curve(lat: float, lon: float, race_date: date) -> dict:
     days_out = (race_date - today).days
     if 0 <= days_out <= FORECAST_HORIZON_DAYS:
         d = race_date.isoformat()
-        hourly = _fetch_weather(lat, lon, 'forecast', d, d).get('hourly', {})
-        diurnal_temp, diurnal_hum = _diurnal_from_hourly([hourly])
-        return {'mode': 'forecast', 'diurnal_temp': diurnal_temp, 'diurnal_hum': diurnal_hum, 'detail': f'{d} の天気予報(Open-Meteo forecast API)'}
+        resp = _fetch_weather(lat, lon, 'forecast', d, d)
+        diurnal_temp, diurnal_hum = _diurnal_from_hourly([resp.get('hourly', {})])
+        return {'mode': 'forecast', 'utc_offset_seconds': resp.get('utc_offset_seconds'), 'diurnal_temp': diurnal_temp, 'diurnal_hum': diurnal_hum, 'detail': f'{d} の天気予報(Open-Meteo forecast API)'}
     batches = []
     years_used = []
+    utc_offset_seconds = None
     for years_back in range(1, CLIMATOLOGY_YEARS_BACK + 1):
         y = race_date.year - years_back
         try:
@@ -101,12 +102,14 @@ def fetch_diurnal_curve(lat: float, lon: float, race_date: date) -> dict:
         start = center - timedelta(days=CLIMATOLOGY_WINDOW_DAYS)
         end = center + timedelta(days=CLIMATOLOGY_WINDOW_DAYS)
         try:
-            hourly = _fetch_weather(lat, lon, 'archive', start.isoformat(), end.isoformat()).get('hourly', {})
-            batches.append(hourly)
+            resp = _fetch_weather(lat, lon, 'archive', start.isoformat(), end.isoformat())
+            batches.append(resp.get('hourly', {}))
+            if utc_offset_seconds is None:
+                utc_offset_seconds = resp.get('utc_offset_seconds')
             years_used.append(y)
         except WeatherFetchError:
             continue
     if not batches:
         raise WeatherFetchError('気候平年値の取得に全て失敗しました')
     diurnal_temp, diurnal_hum = _diurnal_from_hourly(batches)
-    return {'mode': 'climatology', 'diurnal_temp': diurnal_temp, 'diurnal_hum': diurnal_hum, 'detail': f"{race_date.month}/{race_date.day}前後 ±{CLIMATOLOGY_WINDOW_DAYS}日の気候平年値({', '.join((str(y) for y in years_used))}年平均)"}
+    return {'mode': 'climatology', 'utc_offset_seconds': utc_offset_seconds, 'diurnal_temp': diurnal_temp, 'diurnal_hum': diurnal_hum, 'detail': f"{race_date.month}/{race_date.day}前後 ±{CLIMATOLOGY_WINDOW_DAYS}日の気候平年値({', '.join((str(y) for y in years_used))}年平均)"}
