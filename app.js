@@ -121,8 +121,9 @@ async function handleFile(file) {
 
 // Thai text in waypoint names (Chiang Mai GPX: "A18 Wat Ban Iak <Thai>") is
 // dropped -- it doubles the name length and the PDF font cannot draw it.
+// Numbers right after the Thai part belong to it ("A14 ... 7 School <Thai> 7").
 function cleanCpName(name) {
-  const s = String(name || '').replace(/[\u0E00-\u0E7F]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const s = String(name || '').replace(/[\u0E00-\u0E7F]+(?:\s*\d+)*/g, ' ').replace(/\s+/g, ' ').trim();
   return s || String(name || '');
 }
 
