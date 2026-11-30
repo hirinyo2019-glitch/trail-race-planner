@@ -4,7 +4,7 @@
 // synced back after every non-GET request.
 importScripts('https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js');
 
-const BUILD = '202611300810';
+const BUILD = '202611301325';
 let pyodide = null;
 let handle = null;
 let pdfReady = false;
@@ -49,7 +49,10 @@ async function boot() {
 
 // reportlab + the 5.8MB Japanese font, only when a PDF is first requested.
 async function preparePdf() {
-  await pyodide.pyimport('micropip').install('reportlab');
+  // 最新の reportlab は Pyodide に無い pillow>=13 を求めて失敗する（2026-11-30 に発生）ので版を固定。
+  // pillow は Pyodide 同梱の版（0.26.4 では 10.x）を使う。
+  await pyodide.loadPackage(['pillow']);
+  await pyodide.pyimport('micropip').install('reportlab==4.2.5');
   writeFile('/app/assets/fonts/NotoSansJP-Regular.ttf', await fetchBytes('assets/fonts/NotoSansJP-Regular.ttf'));
   pdfReady = true;
 }
