@@ -180,7 +180,7 @@ def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime
                     gels = math.ceil(net_kcal / gel_kcal)
                     note = '—'
                     note_code = None
-            nutrition.append({'from': prev_name, 'to': r['name'], 'seg_h': round(seg_h, 2), 'avg_feels_like_c': round(avg_feels_like, 1), 'kcal_target': round(kcal_target), 'cp_aid_kcal': round(cp_aid), 'net_kcal': round(net_kcal), 'gels': gels, 'water_ml': round(water_ml), 'water_ml_per_h': round(water_ml_per_h), 'note': note, 'note_code': note_code})
+            nutrition.append({'from': prev_name, 'to': r['name'], 'seg_h': round(seg_h, 2), 'km': r['segment_km'], 'gain_m': r['gain_m'], 'loss_m': r['loss_m'], 'avg_feels_like_c': round(avg_feels_like, 1), 'kcal_target': round(kcal_target), 'cp_aid_kcal': round(cp_aid), 'net_kcal': round(net_kcal), 'gels': gels, 'water_ml': round(water_ml), 'water_ml_per_h': round(water_ml_per_h), 'note': note, 'note_code': note_code})
         prev_elapsed_h = r['elapsed_h']
         prev_name = r['name']
     total_water_l = sum((n['water_ml'] for n in nutrition)) / 1000.0

@@ -15,6 +15,11 @@ from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Space
 _JP_FONT = 'NotoSansJP'
 _JP_FONT_PATH = Path(__file__).resolve().parent.parent / 'assets' / 'fonts' / 'NotoSansJP-Regular.ttf'
 pdfmetrics.registerFont(TTFont(_JP_FONT, str(_JP_FONT_PATH)))
+_JP_GLYPHS = set(pdfmetrics.getFont(_JP_FONT).face.charToGlyph)
+
+def _fit(text: str) -> str:
+    kept = ''.join((c for c in text if c == '\n' or ord(c) in _JP_GLYPHS))
+    return '\n'.join((' '.join(line.split()) for line in kept.split('\n')))
 _TABLE_HEADER_BG = colors.HexColor('#eef3fa')
 _TABLE_GRIDLINE = colors.HexColor('#e1e0d9')
 _TEXT_MUTED = colors.HexColor('#52514e')
@@ -23,7 +28,7 @@ _CHART_FILL_COLOR = colors.HexColor('#e8ecf3')
 _CHART_CP_LINE_COLOR = colors.HexColor('#b5b3a8')
 _CELL_STYLE_LEFT = ParagraphStyle('cell_left', fontName=_JP_FONT, fontSize=8, leading=10.5, alignment=TA_LEFT)
 _CELL_STYLE_RIGHT = ParagraphStyle('cell_right', fontName=_JP_FONT, fontSize=8, leading=10.5, alignment=TA_RIGHT)
-_TEXT = {'ja': {'cp_header': ['Point', '距離/標高', 'D+/D-', '区間タイム', '到着/累積', '気温/体感/湿度'], 'elev': '標高{v}m', 'feels': '体感{t}C/{h}%', 'cum': '累積{v}', 'nut_header': ['区間', '所要時間', '水分', 'カロリー', 'ジェル'], 'gels': '{v}個', 'cp_heading': 'チェックポイント通過予定', 'stats': '距離 {km}km \u3000D+ {gain}m \u3000D- {loss}m \u3000予想ゴールタイム {t}(到着目安 {finish}) \u3000スタート {start}', 'profile': 'コースプロファイル(標高・チェックポイント)', 'nutrition': '補給食プラン', 'title': '{name} -- レースプラン', 'generated': '作成日時: {v}', 'slower': 'この目標タイムは予測より遅いため、全区間のペースを一律 約{p}% ゆっくりにした場合の通過予定です(エイドの滞在時間は同じ)。', 'feasible': 'この目標タイムは、区間特性に応じたペース配分で達成可能な見込みです。', 'infeasible': 'この目標タイムには届きません。達成可能な最速は約{v}です。', 'target_heading': '目標タイムプラン(目標 {v})', 'target_cp_heading': '目標タイムでのチェックポイント通過予定', 'cutoff_header': '関門/余裕', 'cutoff_official': '関門{c}', 'cutoff_effective': '実質{c}', 'min': '{v}分', 'next_day': '翌', 'days_later': '{n}日後', 'cutoff_over': '予測のペースでは、{n}か所の関門に間に合いません({list})。', 'cutoff_traps': 'ひっかけ関門: {list}(実質の関門までに着く必要があります)。'}, 'en': {'cp_header': ['Point', 'Dist/Elev', 'D+/D-', 'Segment', 'Arrival/Elapsed', 'Temp/Feels/Hum'], 'elev': '{v}m', 'feels': 'feels {t}C/{h}%', 'cum': 'total {v}', 'nut_header': ['Segment', 'Time', 'Water', 'Calories', 'Gels'], 'gels': '{v}', 'cp_heading': 'Checkpoint schedule', 'stats': 'Distance {km}km   D+ {gain}m   D- {loss}m   Predicted finish time {t} (arrive ~{finish})   Start {start}', 'profile': 'Course profile (elevation and checkpoints)', 'nutrition': 'Nutrition plan', 'title': '{name} -- Race plan', 'generated': 'Generated: {v}', 'slower': 'This target is slower than the prediction, so this schedule slows every section evenly by about {p}% (aid station time unchanged).', 'feasible': 'This target time looks achievable with pacing matched to each type of terrain.', 'infeasible': 'This target time is out of reach. The fastest realistic time is about {v}.', 'target_heading': 'Target time plan (target {v})', 'target_cp_heading': 'Checkpoint schedule at target time', 'cutoff_header': 'Cutoff/Margin', 'cutoff_official': 'cutoff {c}', 'cutoff_effective': 'really {c}', 'min': '{v} min', 'next_day': 'next day ', 'days_later': '+{n} days ', 'cutoff_over': 'At the predicted pace you miss {n} cutoff(s) ({list}).', 'cutoff_traps': 'Trap cutoffs: {list} (you need to arrive by the effective cutoff).'}}
+_TEXT = {'ja': {'cp_header': ['Point', '距離/標高', 'D+/D-', '区間タイム', '到着/累積', '気温/体感/湿度'], 'elev': '標高{v}m', 'feels': '体感{t}C/{h}%', 'cum': '累積{v}', 'nut_header': ['区間', '距離', 'D+/D-', '所要時間', '水分', 'カロリー', 'ジェル'], 'gels': '{v}個', 'cp_heading': 'チェックポイント通過予定', 'stats': '距離 {km}km \u3000D+ {gain}m \u3000D- {loss}m \u3000予想ゴールタイム {t}(到着目安 {finish}) \u3000スタート {start}', 'profile': 'コースプロファイル(標高・チェックポイント)', 'nutrition': '補給食プラン', 'title': '{name} -- レースプラン', 'generated': '作成日時: {v}', 'slower': 'この目標タイムは予測より遅いため、全区間のペースを一律 約{p}% ゆっくりにした場合の通過予定です(エイドの滞在時間は同じ)。', 'feasible': 'この目標タイムは、区間特性に応じたペース配分で達成可能な見込みです。', 'infeasible': 'この目標タイムには届きません。達成可能な最速は約{v}です。', 'target_heading': '目標タイムプラン(目標 {v})', 'target_cp_heading': '目標タイムでのチェックポイント通過予定', 'cutoff_header': '関門/余裕', 'cutoff_official': '関門{c}', 'cutoff_effective': '実質{c}', 'min': '{v}分', 'next_day': '翌', 'days_later': '{n}日後', 'cutoff_over': '予測のペースでは、{n}か所の関門に間に合いません({list})。', 'cutoff_traps': 'ひっかけ関門: {list}(実質の関門までに着く必要があります)。'}, 'en': {'cp_header': ['Point', 'Dist/Elev', 'D+/D-', 'Segment', 'Arrival/Elapsed', 'Temp/Feels/Hum'], 'elev': '{v}m', 'feels': 'feels {t}C/{h}%', 'cum': 'total {v}', 'nut_header': ['Segment', 'Dist', 'D+/D-', 'Time', 'Water', 'Calories', 'Gels'], 'gels': '{v}', 'cp_heading': 'Checkpoint schedule', 'stats': 'Distance {km}km   D+ {gain}m   D- {loss}m   Predicted finish time {t} (arrive ~{finish})   Start {start}', 'profile': 'Course profile (elevation and checkpoints)', 'nutrition': 'Nutrition plan', 'title': '{name} -- Race plan', 'generated': 'Generated: {v}', 'slower': 'This target is slower than the prediction, so this schedule slows every section evenly by about {p}% (aid station time unchanged).', 'feasible': 'This target time looks achievable with pacing matched to each type of terrain.', 'infeasible': 'This target time is out of reach. The fastest realistic time is about {v}.', 'target_heading': 'Target time plan (target {v})', 'target_cp_heading': 'Checkpoint schedule at target time', 'cutoff_header': 'Cutoff/Margin', 'cutoff_official': 'cutoff {c}', 'cutoff_effective': 'really {c}', 'min': '{v} min', 'next_day': 'next day ', 'days_later': '+{n} days ', 'cutoff_over': 'At the predicted pace you miss {n} cutoff(s) ({list}).', 'cutoff_traps': 'Trap cutoffs: {list} (you need to arrive by the effective cutoff).'}}
 
 def _hms(total_seconds: float) -> str:
     t = round(abs(total_seconds))
@@ -40,7 +45,7 @@ def _truncate(text: str, max_len: int) -> str:
 
 def _cell(text: str, align: str='left') -> Paragraph:
     style = _CELL_STYLE_LEFT if align == 'left' else _CELL_STYLE_RIGHT
-    return Paragraph(text.replace('\n', '<br/>'), style)
+    return Paragraph(_fit(text).replace('\n', '<br/>'), style)
 
 def _table_style(header_rows: int=1) -> TableStyle:
     return TableStyle([('FONTNAME', (0, 0), (-1, -1), _JP_FONT), ('FONTSIZE', (0, 0), (-1, -1), 8), ('BACKGROUND', (0, 0), (-1, header_rows - 1), _TABLE_HEADER_BG), ('FONTNAME', (0, 0), (-1, header_rows - 1), _JP_FONT), ('GRID', (0, 0), (-1, -1), 0.5, _TABLE_GRIDLINE), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('ALIGN', (1, 0), (-1, -1), 'RIGHT'), ('ALIGN', (0, 0), (0, -1), 'LEFT'), ('TOPPADDING', (0, 0), (-1, -1), 4), ('BOTTOMPADDING', (0, 0), (-1, -1), 4), ('LEFTPADDING', (0, 0), (-1, -1), 5), ('RIGHTPADDING', (0, 0), (-1, -1), 5)])
@@ -90,8 +95,8 @@ def _nutrition_table(nutrition_plan: list[dict], tx: dict) -> Table:
     header = tx['nut_header']
     rows = [header]
     for n in nutrition_plan:
-        rows.append([_cell(f"{n['from']} -> {n['to']}", 'left'), _cell(f"{n['seg_h']}h", 'right'), _cell(f"{n['water_ml']}ml", 'right'), _cell(f"{n['net_kcal']}kcal", 'right'), _cell(tx['gels'].format(v=n['gels']), 'right')])
-    t = Table(rows, colWidths=[58 * mm, 20 * mm, 20 * mm, 26 * mm, 18 * mm], repeatRows=1)
+        rows.append([_cell(f"{n['from']} -> {n['to']}", 'left'), _cell(f"{n['km']}km" if n.get('km') is not None else '-', 'right'), _cell(f"+{n['gain_m']}/-{n['loss_m']}m" if n.get('gain_m') is not None else '-', 'right'), _cell(f"{n['seg_h']}h", 'right'), _cell(f"{n['water_ml']}ml", 'right'), _cell(f"{n['net_kcal']}kcal", 'right'), _cell(tx['gels'].format(v=n['gels']), 'right')])
+    t = Table(rows, colWidths=[w * mm for w in (46, 16, 24, 16, 16, 20, 14)], repeatRows=1)
     t.setStyle(_table_style())
     return t
 _CHART_CP_LABEL_MAX_CHARS = 18
@@ -133,7 +138,7 @@ def _elevation_chart(elevation_profile_timed: list, cp_schedule: list[dict], wid
             continue
         last_label_x = x
         label_group = Group()
-        label_group.add(String(0, 0, _truncate(cp['name'], _CHART_CP_LABEL_MAX_CHARS), fontName=_JP_FONT, fontSize=6.5, fillColor=_TEXT_MUTED, textAnchor='start'))
+        label_group.add(String(0, 0, _truncate(_fit(cp['name']), _CHART_CP_LABEL_MAX_CHARS), fontName=_JP_FONT, fontSize=6.5, fillColor=_TEXT_MUTED, textAnchor='start'))
         label_group.translate(x + 2, height - top_pad + 2)
         label_group.rotate(90)
         d.add(label_group)
@@ -153,9 +158,9 @@ def _plan_flow(story: list, styles: dict, result: dict, tx: dict, cp_heading: st
     if cutoff_summary:
         over = cutoff_summary['missed']
         if over:
-            story.append(Paragraph(tx['cutoff_over'].format(n=len(over), list=escape(', '.join(over))), styles['body']))
+            story.append(Paragraph(tx['cutoff_over'].format(n=len(over), list=escape(_fit(', '.join(over)))), styles['body']))
         if cutoff_summary['traps']:
-            story.append(Paragraph(tx['cutoff_traps'].format(list=escape(', '.join((c['name'] for g in cutoff_summary['traps'] for c in g['cps'])))), styles['body']))
+            story.append(Paragraph(tx['cutoff_traps'].format(list=escape(_fit(', '.join((c['name'] for g in cutoff_summary['traps'] for c in g['cps']))))), styles['body']))
         if over or cutoff_summary['traps']:
             story.append(Spacer(1, 4))
     story.append(_cp_schedule_table(result['cp_schedule'], tx))
@@ -171,7 +176,7 @@ def build_plan_pdf(result: dict, lang: str='ja') -> bytes:
     story = []
     race_name = result.get('filename', 'race').rsplit('.', 1)[0] if result.get('filename') else 'race'
     generated_at = datetime.now(timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M')
-    story.append(Paragraph(tx['title'].format(name=race_name), styles['title']))
+    story.append(Paragraph(tx['title'].format(name=_fit(race_name)), styles['title']))
     story.append(Paragraph(tx['generated'].format(v=generated_at), styles['meta']))
     story.append(Spacer(1, 6))
     _plan_flow(story, styles, result, tx)
