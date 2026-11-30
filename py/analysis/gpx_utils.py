@@ -78,6 +78,8 @@ def parse_gpx(gpx_bytes: bytes) -> GpxCourse:
         cum_dist[i] = cum_dist[i - 1] + haversine_m(points[i - 1].latitude, points[i - 1].longitude, points[i].latitude, points[i].longitude)
     waypoints = [{'name': wp.name or f'WPT{i + 1}', 'lat': wp.latitude, 'lon': wp.longitude} for i, wp in enumerate(gpx.waypoints)]
     return GpxCourse(points=points, cum_dist_m=cum_dist, waypoints=waypoints)
+OUT_OF_ORDER_MIN_M = 200.0
+OUT_OF_ORDER_RATIO = 5.0
 
 def detect_checkpoints(course: GpxCourse) -> list[dict]:
     cps = []
@@ -85,12 +87,18 @@ def detect_checkpoints(course: GpxCourse) -> list[dict]:
     n = len(course.points)
     for wp in course.waypoints:
         best_idx, best_d = (search_start_idx, float('inf'))
-        for i in range(search_start_idx, n):
+        global_idx, global_d = (search_start_idx, float('inf'))
+        for i in range(n):
             d = haversine_m(wp['lat'], wp['lon'], course.points[i].latitude, course.points[i].longitude)
-            if d < best_d:
+            if d < global_d:
+                global_d, global_idx = (d, i)
+            if i >= search_start_idx and d < best_d:
                 best_d, best_idx = (d, i)
+        if best_d > max(OUT_OF_ORDER_MIN_M, OUT_OF_ORDER_RATIO * global_d):
+            best_idx, best_d = (global_idx, global_d)
+        else:
+            search_start_idx = best_idx
         cps.append({'name': wp['name'], 'dist_km': round(course.cum_dist_m[best_idx] / 1000.0, 2), 'match_offset_m': round(best_d, 1), 'auto_detected': True})
-        search_start_idx = best_idx
     cps.sort(key=lambda c: c['dist_km'])
     total_km = round(course.cum_dist_m[-1] / 1000.0, 2)
     names_upper = [c['name'].upper() for c in cps]

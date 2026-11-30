@@ -92,7 +92,7 @@ async function handleFile(file) {
     const result = await api('/api/gpx/upload', { method: 'POST', body: form });
     state.uploadId = result.upload_id;
     state.summary = result.summary;
-    state.cps = result.cps;
+    state.cps = result.cps.map((c) => ({ ...c, name: cleanCpName(c.name) }));
     state.lastPlanResult = null;
     state.savedRaceId = null;
     state.filename = result.filename;
@@ -117,6 +117,13 @@ async function handleFile(file) {
   } catch (e) {
     showMsg('uploadMsg', t('common.error', { v: esc(e.message) }), 'error');
   }
+}
+
+// Thai text in waypoint names (Chiang Mai GPX: "A18 Wat Ban Iak <Thai>") is
+// dropped -- it doubles the name length and the PDF font cannot draw it.
+function cleanCpName(name) {
+  const s = String(name || '').replace(/[\u0E00-\u0E7F]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return s || String(name || '');
 }
 
 function renderDropzoneSub() {
@@ -167,6 +174,15 @@ function renderCpTable() {
     const nameInput = hel('input', { class: 'cp-name', value: cp.name });
     nameInput.addEventListener('input', () => { state.cps[i].name = nameInput.value; });
     nameTd.appendChild(nameInput);
+    if (!isEndpoint) {
+      const dropLabel = hel('label', { class: 'cp-drop' });
+      const dropBox = hel('input', { type: 'checkbox' });
+      dropBox.checked = !!cp.drop_bag;
+      dropBox.addEventListener('change', () => { state.cps[i].drop_bag = dropBox.checked; });
+      dropLabel.appendChild(dropBox);
+      dropLabel.appendChild(document.createTextNode(' ' + t('setup.dropBag')));
+      nameTd.appendChild(dropLabel);
+    }
     tr.appendChild(nameTd);
 
     const distTd = document.createElement('td');
@@ -317,7 +333,12 @@ async function runPlan() {
   const payload = {
     upload_id: state.uploadId,
     race_start_local: raceStart,
-    cps: state.cps.map((c) => (c.cutoff ? { name: c.name, dist_km: c.dist_km, cutoff: c.cutoff } : { name: c.name, dist_km: c.dist_km })),
+    cps: state.cps.map((c) => {
+      const cp = { name: c.name, dist_km: c.dist_km };
+      if (c.cutoff) cp.cutoff = c.cutoff;
+      if (c.drop_bag) cp.drop_bag = true;
+      return cp;
+    }),
     // empty = learned from the runner's past races (null -> simulate_race auto mode)
     default_cp_dwell_min: document.getElementById('dwellMin').value === '' ? null : (parseFloat(document.getElementById('dwellMin').value) || 0),
     bodyweight_kg: parseFloat(document.getElementById('bodyweight').value) || 70,
@@ -441,6 +462,7 @@ function buildCpScheduleTableHtml(cpSchedule) {
       <td class="col-point">
         <span class="point-badge">${esc(r.name)}</span>
         <div class="cell-sub">${r.dist_km}km</div>
+        ${r.drop_bag ? `<span class="drop-tag nowrap">${t('cpTable.dropBag')}</span>` : ''}
       </td>
       <td class="num">
         <div class="cell-main">${i === 0 ? '&mdash;' : `+${r.gain_m}`}</div>
@@ -630,7 +652,8 @@ function buildNutritionCard(result) {
     rows += `<tr>
       <td class="col-point">
         <div class="cell-main">${esc(n.from)}&rarr;${esc(n.to)}</div>
-        <div class="cell-sub">${t('nut.segSub', { min: Math.round(n.seg_h * 60), t: n.avg_feels_like_c })}</div>
+        <div class="cell-sub">${n.km != null ? t('nut.segDist', { km: n.km, g: n.gain_m, l: n.loss_m }) + ' &middot; ' : ''}${t('nut.segSub', { min: Math.round(n.seg_h * 60), t: n.avg_feels_like_c })}</div>
+        ${n.drop_bag_from ? `<span class="drop-tag">${t('nut.dropFrom')}</span>` : ''}
       </td>
       <td class="num pred-col"><div class="cell-main">${n.water_ml.toLocaleString()}mL</div></td>
       <td class="num">
@@ -1100,7 +1123,7 @@ function onLangChange() {
 }
 
 // ---------- course from a link ----------
-// ?gpx=<GPX URL>&name=<race name>&start=yyyy-MM-ddTHH:mm&cutoffs=A3=19:00,A5=23:00,FINISH=10:00
+// ?gpx=<GPX URL>&name=<race name>&start=yyyy-MM-ddTHH:mm&cutoffs=A3=19:00,A5=23:00,FINISH=10:00&drops=A5,A11
 // lets another page (e.g. a race info page) open the planner with the course,
 // start time and cutoffs filled in. Cutoffs are matched to CPs by the first
 // word of the GPX waypoint name ("A3 Pagia ..." -> A3), START/FINISH by role.
@@ -1128,11 +1151,13 @@ async function loadCourseFromLink(params) {
     const [code, clock] = pair.split('=');
     if (code && clock) cutoffs[code.trim().toUpperCase()] = clock.trim();
   });
+  const drops = new Set((params.get('drops') || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean));
   let applied = 0;
   state.cps.forEach((cp, i) => {
     if (i === 0) return;
     const code = i === state.cps.length - 1 ? 'FINISH' : cp.name.trim().split(/\s/)[0].toUpperCase();
     if (cutoffs[code]) { cp.cutoff = cutoffs[code]; applied++; }
+    if (i < state.cps.length - 1 && drops.has(code)) cp.drop_bag = true;
   });
   renderCpTable();
   showMsg('uploadMsg', t('link.loaded', { name: esc(name || state.filename), n: applied }), 'ok');

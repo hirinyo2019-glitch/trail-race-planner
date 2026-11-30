@@ -153,6 +153,10 @@ td input.cp-dist { width: 80px; border: 1px solid transparent; background: trans
 td input.cp-name:hover, td input.cp-dist:hover, td input.cp-name:focus, td input.cp-dist:focus { border-color: var(--border); background: var(--chip-bg); }
 /* cutoff is optional and usually empty -- keep a visible border so it reads as an input */
 td .cp-cutoff-wrap { margin-top: 4px; }
+td .cp-drop { display: inline-flex; align-items: center; gap: 2px; margin-top: 4px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.drop-tag { display: inline-block; margin-top: 3px; padding: 0 6px; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 16px; color: #8a5a00; background: #fbecc8; }
+.drop-tag.nowrap { white-space: nowrap; }
+:root[data-theme="dark"] .drop-tag { color: #fab219; background: #3a2f14; }
 td input.cp-cutoff { width: 80px; border: 1px solid var(--border); background: transparent; color: var(--text-primary); font-size: 13.5px; padding: 4px 6px; border-radius: 5px; text-align: right; font-variant-numeric: tabular-nums; }
 td input.cp-cutoff:focus { background: var(--chip-bg); }
 .cutoff-ok { color: var(--good); }

@@ -121,6 +121,10 @@ const I18N = {
     'nut.segment': '区間',
     'nut.kcal': 'カロリー',
     'nut.segSub': '{min}分・体感{t}&deg;C',
+    'nut.segDist': '{km}km・+{g}/&minus;{l}m',
+    'nut.dropFrom': 'ドロップバッグで補充できる',
+    'cpTable.dropBag': 'ドロップバッグ',
+    'setup.dropBag': 'ドロップバッグ',
     'nut.kcalSub': 'CP{aid}&rarr;差引{net}',
     'nut.method': '計算方法',
     'nut.footnote': '水分: 区間平均の体感温度に応じて500&ndash;900mL/時。推定発汗量は{sweat}L(全量を飲む必要はありません)。<br>'
@@ -307,6 +311,10 @@ const I18N = {
     'nut.segment': 'Segment',
     'nut.kcal': 'Calories',
     'nut.segSub': '{min} min &middot; feels {t}&deg;C',
+    'nut.segDist': '{km} km &middot; +{g}/&minus;{l} m',
+    'nut.dropFrom': 'Restock from your drop bag',
+    'cpTable.dropBag': 'Drop bag',
+    'setup.dropBag': 'Drop bag',
     'nut.kcalSub': 'CP {aid} &rarr; net {net}',
     'nut.method': 'How this is calculated',
     'nut.footnote': 'Water: 500&ndash;900 mL per hour depending on the average feels-like temperature of each segment. Estimated sweat loss is {sweat} L (you do not need to drink all of it).<br>'

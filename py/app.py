@@ -202,6 +202,7 @@ class CpInput(BaseModel):
     name: str
     dist_km: float
     cutoff: str | None = None
+    drop_bag: bool = False
 
 class PlanRequest(BaseModel):
     upload_id: str
@@ -243,7 +244,7 @@ def api_plan(req: PlanRequest):
         raise HTTPException(status_code=400, detail='気温データがありません。先に /api/weather を呼ぶか、manual_avg_temp_c を指定してください')
     if len(req.cps) < 2:
         raise HTTPException(status_code=400, detail='CPは少なくともSTART/FINISHの2点が必要です')
-    cps = [{'name': c.name, 'dist_km': c.dist_km, 'cutoff': c.cutoff} for c in req.cps]
+    cps = [{'name': c.name, 'dist_km': c.dist_km, 'cutoff': c.cutoff, 'drop_bag': c.drop_bag} for c in req.cps]
     try:
         return _plan_with_target(req, entry, cps, race_start_local, pace_model, active_pace_model_path, weather, diurnal_temp, diurnal_hum)
     except CutoffInputError as e:

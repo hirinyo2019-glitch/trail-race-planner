@@ -51,7 +51,7 @@ def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime
     hyst_loss_m = sum((max(0.0, ele_hysteresis[i - 1] - ele_hysteresis[i]) for i in range(1, len(points))))
     highest_idx = max(range(len(points)), key=lambda i: points[i].elevation)
     highest_point = {'elevation_m': round(points[highest_idx].elevation), 'dist_km': round(cum_dist[highest_idx] / 1000.0, 1)}
-    cp_targets_m = sorted(({'name': c['name'], 'dist_m': max(0.0, min(total_dist_m, c['dist_km'] * 1000.0)), 'cutoff': c.get('cutoff')} for c in cps), key=lambda c: c['dist_m'])
+    cp_targets_m = sorted(({'name': c['name'], 'dist_m': max(0.0, min(total_dist_m, c['dist_km'] * 1000.0)), 'cutoff': c.get('cutoff'), 'drop_bag': bool(c.get('drop_bag'))} for c in cps), key=lambda c: c['dist_m'])
     bins = bin_track(course)
     start_lat, start_lon = (points[0].latitude, points[0].longitude)
     if utc_offset_s is None:
@@ -94,7 +94,7 @@ def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime
             dwell_min = default_cp_dwell_min if default_cp_dwell_min is not None else DEFAULT_CP_DWELL_MIN
         departure_elapsed_s = elapsed_s + dwell_min * 60.0
         fl = feels_like_c(temp_here, hum_here) if temp_here is not None else None
-        cp_results.append({'name': cp['name'], 'dist_km': round(cp['dist_m'] / 1000.0, 2), 'segment_km': round((cp['dist_m'] - prev_cp_dist_m) / 1000.0, 2), 'gain_m': round(gain_since_prev_cp), 'loss_m': round(loss_since_prev_cp), 'elevation_m': round(ele_here) if ele_here is not None else None, 'arrival_local': arrival.strftime('%Y-%m-%d %H:%M'), 'arrival_clock': arrival.strftime('%H:%M'), 'elapsed_s': round(elapsed_s, 1), 'elapsed_h': round(elapsed_s / 3600.0, 2), 'dwell_min': dwell_min, 'temp_c': round(temp_here, 1) if temp_here is not None else None, 'feels_like_c': round(fl, 1) if fl is not None else None, 'humidity_pct': round(hum_here) if hum_here is not None else None, 'fatigue_factor': round(fatigue_adj_factor, 3) if fatigue_adj_factor is not None else None, 'extrapolated': extrapolated, 'cutoff': cp.get('cutoff') or None})
+        cp_results.append({'name': cp['name'], 'dist_km': round(cp['dist_m'] / 1000.0, 2), 'segment_km': round((cp['dist_m'] - prev_cp_dist_m) / 1000.0, 2), 'gain_m': round(gain_since_prev_cp), 'loss_m': round(loss_since_prev_cp), 'elevation_m': round(ele_here) if ele_here is not None else None, 'arrival_local': arrival.strftime('%Y-%m-%d %H:%M'), 'arrival_clock': arrival.strftime('%H:%M'), 'elapsed_s': round(elapsed_s, 1), 'elapsed_h': round(elapsed_s / 3600.0, 2), 'dwell_min': dwell_min, 'temp_c': round(temp_here, 1) if temp_here is not None else None, 'feels_like_c': round(fl, 1) if fl is not None else None, 'humidity_pct': round(hum_here) if hum_here is not None else None, 'fatigue_factor': round(fatigue_adj_factor, 3) if fatigue_adj_factor is not None else None, 'extrapolated': extrapolated, 'drop_bag': cp.get('drop_bag', False), 'cutoff': cp.get('cutoff') or None})
         gain_since_prev_cp = 0.0
         loss_since_prev_cp = 0.0
         prev_cp_dist_m = cp['dist_m']
@@ -180,7 +180,7 @@ def simulate_race(course: GpxCourse, cps: list[dict], race_start_local: datetime
                     gels = math.ceil(net_kcal / gel_kcal)
                     note = '—'
                     note_code = None
-            nutrition.append({'from': prev_name, 'to': r['name'], 'seg_h': round(seg_h, 2), 'km': r['segment_km'], 'gain_m': r['gain_m'], 'loss_m': r['loss_m'], 'avg_feels_like_c': round(avg_feels_like, 1), 'kcal_target': round(kcal_target), 'cp_aid_kcal': round(cp_aid), 'net_kcal': round(net_kcal), 'gels': gels, 'water_ml': round(water_ml), 'water_ml_per_h': round(water_ml_per_h), 'note': note, 'note_code': note_code})
+            nutrition.append({'from': prev_name, 'to': r['name'], 'seg_h': round(seg_h, 2), 'km': r['segment_km'], 'gain_m': r['gain_m'], 'loss_m': r['loss_m'], 'drop_bag_from': bool(cp_results[i - 1].get('drop_bag')), 'avg_feels_like_c': round(avg_feels_like, 1), 'kcal_target': round(kcal_target), 'cp_aid_kcal': round(cp_aid), 'net_kcal': round(net_kcal), 'gels': gels, 'water_ml': round(water_ml), 'water_ml_per_h': round(water_ml_per_h), 'note': note, 'note_code': note_code})
         prev_elapsed_h = r['elapsed_h']
         prev_name = r['name']
     total_water_l = sum((n['water_ml'] for n in nutrition)) / 1000.0
