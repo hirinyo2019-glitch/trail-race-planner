@@ -1,7 +1,7 @@
 // Browser build: app.js's /api/... requests go to the Python app running in
 // py/worker.js instead of a local server. pyFetch() returns a real Response,
 // so app.js's api() keeps working unchanged apart from fetch -> pyFetch.
-const pyWorker = new Worker('py/worker.js?v=202611301610');
+const pyWorker = new Worker('py/worker.js?v=202612020910');
 const pyPending = new Map();
 let pySeq = 0;
 

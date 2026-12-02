@@ -1164,6 +1164,77 @@ async function loadCourseFromLink(params) {
   showMsg('uploadMsg', t('link.loaded', { name: esc(name || state.filename), n: applied }), 'ok');
 }
 
+// ============================================================
+// データを書き出す (zip: my races + predictions/reviews + pace model)
+// ============================================================
+async function exportData(mode) {
+  const nickname = document.getElementById('exportNickname').value.trim();
+  const bib = document.getElementById('exportBib').value.trim();
+  if (!nickname) {
+    showMsg('exportMsg', t('export.needNickname'), 'error');
+    document.getElementById('exportNickname').focus();
+    return;
+  }
+  try { localStorage.setItem('exportNickname', nickname); localStorage.setItem('exportBib', bib); } catch (e) {}
+  const buttons = ['exportShareBtn', 'exportSaveBtn'].map((id) => document.getElementById(id));
+  buttons.forEach((b) => { b.disabled = true; });
+  showMsg('exportMsg', t('export.working'), 'info');
+  try {
+    const [races, history] = await Promise.all([api('/api/my-races'), api('/api/race-review/history')]);
+    const counts = { races: races.races.length, preds: history.length };
+    if (!counts.races && !counts.preds) {
+      showMsg('exportMsg', t('export.empty'), 'error');
+      return;
+    }
+    // The browser build has no server: pyFetch runs the same /api/export in Python.
+    const fetcher = (typeof pyFetch === 'function') ? pyFetch : fetch;
+    const resp = await fetcher('/api/export?' + new URLSearchParams({ nickname, bib }).toString());
+    if (!resp.ok) {
+      let detail = resp.statusText;
+      try { detail = (await resp.json()).detail || detail; } catch (e) {}
+      throw new Error(serverMsg(detail));
+    }
+    const cd = resp.headers.get('Content-Disposition') || '';
+    const mm = cd.match(/filename\*=UTF-8''([^;]+)/);
+    const name = mm ? decodeURIComponent(mm[1]) : 'trail-race-planner.zip';
+    const blob = await resp.blob();
+
+    if (mode === 'share') {
+      const file = new File([blob], name, { type: 'application/zip' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: name });
+          showMsg('exportMsg', t('export.shared', counts), 'ok');
+          return;
+        } catch (e) {
+          if (e.name === 'AbortError') { showMsg('exportMsg', '', ''); return; }
+          // NotAllowedError etc. (e.g. the tap "expired" while the file was being made): save instead
+        }
+      }
+      saveBlob(blob, name);
+      showMsg('exportMsg', t('export.noShare', { name: esc(name) }), 'info');
+      return;
+    }
+    saveBlob(blob, name);
+    showMsg('exportMsg', t('export.saved', { name: esc(name), ...counts }), 'ok');
+  } catch (e) {
+    showMsg('exportMsg', t('common.error', { v: esc(e.message) }), 'error');
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 async function init() {
   applyStaticI18n();
   document.querySelectorAll('.lang-btn').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.lang)));
@@ -1195,6 +1266,13 @@ async function init() {
     if (addRaceInput.files.length) await addMyRaces(Array.from(addRaceInput.files));
     addRaceInput.value = '';
   });
+
+  try {
+    document.getElementById('exportNickname').value = localStorage.getItem('exportNickname') || '';
+    document.getElementById('exportBib').value = localStorage.getItem('exportBib') || '';
+  } catch (e) {}
+  document.getElementById('exportShareBtn').addEventListener('click', () => exportData('share'));
+  document.getElementById('exportSaveBtn').addEventListener('click', () => exportData('save'));
 
   // default race start: 30 days from now, 06:00 local
   const d = new Date();

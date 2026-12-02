@@ -399,6 +399,37 @@ def api_race_review_delete(race_id: str):
             raise HTTPException(status_code=404, detail='レースが見つかりません')
         _save_race_history(remaining)
     return {'status': 'deleted'}
+EXPORT_FORMAT = 'trail-race-planner-export'
+EXPORT_FORMAT_VERSION = 1
+
+def _safe_filename_part(text: str) -> str:
+    keep = ''.join((c for c in text.strip() if c.isalnum() or c in '-_'))
+    return keep[:30]
+
+@app.get('/api/export')
+def api_export(nickname: str='', bib: str=''):
+    import io
+    import zipfile
+    nickname = nickname.strip()[:40]
+    bib = bib.strip()[:20]
+    races = _load_my_races()
+    history = _load_race_history()
+    now = datetime.utcnow()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+        manifest = {'format': EXPORT_FORMAT, 'format_version': EXPORT_FORMAT_VERSION, 'app_version': __version__, 'build_date': BUILD_DATE, 'exported_at_utc': now.replace(microsecond=0).isoformat() + 'Z', 'nickname': nickname, 'bib': bib, 'my_races_count': len(races), 'predictions_count': len(history), 'has_personal_model': MY_PACE_MODEL_PATH.exists()}
+        zf.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2))
+        zf.writestr('my_races/races.json', json.dumps(races, ensure_ascii=False, indent=2))
+        for r in races:
+            gpx_path = MY_RACES_DIR / f"{r['id']}.gpx"
+            if gpx_path.exists():
+                zf.writestr(f"my_races/{r['id']}.gpx", gpx_path.read_bytes())
+        zf.writestr('race_history.json', json.dumps({'entries': history}, ensure_ascii=False, indent=2))
+        if MY_PACE_MODEL_PATH.exists():
+            zf.writestr('my_pace_model.json', MY_PACE_MODEL_PATH.read_bytes())
+    name_part = _safe_filename_part(nickname) or 'data'
+    filename_utf8 = quote(f'trail-race-planner_{name_part}_{now:%Y%m%d}.zip')
+    return Response(content=buf.getvalue(), media_type='application/zip', headers={'Content-Disposition': f"attachment; filename*=UTF-8''{filename_utf8}"})
 app.mount('/', StaticFiles(directory=str(WEB_DIR), html=True), name='web')
 if __name__ == '__main__':
     import uvicorn
